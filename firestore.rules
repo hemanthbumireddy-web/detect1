@@ -1,0 +1,496 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxItems, maxItemLen) {
+      return arr is list && arr.size() <= maxItems && (
+        arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'notificationsEnabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'city', 'notificationsEnabled', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isStringBounded(data.displayName, 1, 100)
+        && (!('email' in data) || isStringBounded(data.email, 3, 200))
+        && (!('photoURL' in data) || isStringBounded(data.photoURL, 0, 1000))
+        && (!('city' in data) || isStringBounded(data.city, 0, 100))
+        && data.notificationsEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll([
+          'reportId', 'userId', 'reportType', 'itemName', 'category',
+          'description', 'color', 'city', 'approximateLocation',
+          'eventTimestamp', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reportId', 'userId', 'reportType', 'itemName', 'category',
+          'description', 'imageURL', 'aiSummary', 'aiTags', 'color', 'brand',
+          'city', 'approximateLocation', 'custodyStatus', 'distinctiveFeatures',
+          'eventTimestamp', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.reportId == reportId
+        && isValidId(data.reportId)
+        && isValidId(data.userId)
+        && data.reportType in ['lost', 'found']
+        && isStringBounded(data.itemName, 2, 140)
+        && data.category in [
+          'Electronics', 'Wallets & Keys', 'Bags & Luggage',
+          'Watches & Jewelry', 'Documents & IDs', 'Accessories', 'Other'
+        ]
+        && isStringBounded(data.description, 10, 2000)
+        && (!('imageURL' in data) || isStringBounded(data.imageURL, 0, 2000))
+        && (!('aiSummary' in data) || isStringBounded(data.aiSummary, 0, 800))
+        && (!('aiTags' in data) || isBoundedStringList(data.aiTags, 15, 60))
+        && isStringBounded(data.color, 1, 60)
+        && (!('brand' in data) || isStringBounded(data.brand, 0, 80))
+        && isStringBounded(data.city, 1, 100)
+        && isStringBounded(data.approximateLocation, 2, 200)
+        && (!('custodyStatus' in data) || isStringBounded(data.custodyStatus, 0, 80))
+        && (!('distinctiveFeatures' in data) || isStringBounded(data.distinctiveFeatures, 0, 500))
+        && isStringBounded(data.eventTimestamp, 4, 40)
+        && data.status in ['open', 'matched', 'verifying', 'recovered', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReportSecret(data, reportId) {
+      return data.keys().hasAll(['reportId', 'userId', 'privateDetails', 'createdAt'])
+        && data.keys().hasOnly(['reportId', 'userId', 'privateDetails', 'serialOrMarkings', 'createdAt'])
+        && data.reportId == reportId
+        && isValidId(data.reportId)
+        && isValidId(data.userId)
+        && isStringBounded(data.privateDetails, 1, 1500)
+        && (!('serialOrMarkings' in data) || isStringBounded(data.serialOrMarkings, 0, 300))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMatch(data, matchId) {
+      return data.keys().hasAll([
+          'matchId', 'lostReportId', 'foundReportId', 'lostUserId', 'foundUserId',
+          'lostItemName', 'foundItemName', 'score', 'confidenceLabel', 'explanation',
+          'matchedAttributes', 'locationCompatibility', 'timeCompatibility',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'matchId', 'lostReportId', 'foundReportId', 'lostUserId', 'foundUserId',
+          'lostItemName', 'foundItemName', 'lostImageURL', 'foundImageURL',
+          'score', 'confidenceLabel', 'explanation', 'matchedAttributes',
+          'locationCompatibility', 'timeCompatibility', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.matchId == matchId
+        && isValidId(data.matchId)
+        && isValidId(data.lostReportId)
+        && isValidId(data.foundReportId)
+        && isValidId(data.lostUserId)
+        && isValidId(data.foundUserId)
+        && isStringBounded(data.lostItemName, 1, 140)
+        && isStringBounded(data.foundItemName, 1, 140)
+        && (!('lostImageURL' in data) || isStringBounded(data.lostImageURL, 0, 2000))
+        && (!('foundImageURL' in data) || isStringBounded(data.foundImageURL, 0, 2000))
+        && data.score is number && data.score >= 0 && data.score <= 100
+        && data.confidenceLabel in ['Strong match', 'Possible match', 'Low-confidence match']
+        && isStringBounded(data.explanation, 5, 1500)
+        && isBoundedStringList(data.matchedAttributes, 12, 80)
+        && isStringBounded(data.locationCompatibility, 2, 200)
+        && isStringBounded(data.timeCompatibility, 2, 200)
+        && data.status in ['pending', 'confirmed', 'rejected', 'verification_requested']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVerification(data, verificationId) {
+      return data.keys().hasAll([
+          'verificationId', 'matchId', 'claimantId', 'finderId',
+          'evidenceSummary', 'reviewStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'verificationId', 'matchId', 'claimantId', 'finderId',
+          'evidenceSummary', 'identifyingMarks', 'purchaseOrContextProof',
+          'agentRecommendation', 'agentConfidenceNote', 'missingInformation',
+          'reviewStatus', 'reviewerNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.verificationId == verificationId
+        && isValidId(data.verificationId)
+        && isValidId(data.matchId)
+        && isValidId(data.claimantId)
+        && isValidId(data.finderId)
+        && isStringBounded(data.evidenceSummary, 5, 2000)
+        && (!('identifyingMarks' in data) || isStringBounded(data.identifyingMarks, 0, 1000))
+        && (!('purchaseOrContextProof' in data) || isStringBounded(data.purchaseOrContextProof, 0, 1000))
+        && (!('agentRecommendation' in data) || isStringBounded(data.agentRecommendation, 0, 2000))
+        && (!('agentConfidenceNote' in data) || isStringBounded(data.agentConfidenceNote, 0, 500))
+        && (!('missingInformation' in data) || isBoundedStringList(data.missingInformation, 10, 200))
+        && data.reviewStatus in ['pending', 'evidence_requested', 'under_review', 'verified', 'rejected']
+        && (!('reviewerNotes' in data) || isStringBounded(data.reviewerNotes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecovery(data, recoveryId) {
+      return data.keys().hasAll([
+          'recoveryId', 'matchId', 'claimantId', 'finderId',
+          'itemName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'recoveryId', 'matchId', 'claimantId', 'finderId', 'itemName',
+          'status', 'suggestedMeetingSpot', 'proposedTimeWindow',
+          'safetyChecklist', 'lastActionNote', 'createdAt', 'updatedAt', 'completedAt'
+        ])
+        && data.recoveryId == recoveryId
+        && isValidId(data.recoveryId)
+        && isValidId(data.matchId)
+        && isValidId(data.claimantId)
+        && isValidId(data.finderId)
+        && isStringBounded(data.itemName, 1, 140)
+        && data.status in [
+          'match_detected', 'verification_initiated', 'verification_completed',
+          'recovery_arranged', 'successfully_recovered', 'closed'
+        ]
+        && (!('suggestedMeetingSpot' in data) || isStringBounded(data.suggestedMeetingSpot, 0, 300))
+        && (!('proposedTimeWindow' in data) || isStringBounded(data.proposedTimeWindow, 0, 120))
+        && (!('safetyChecklist' in data) || isBoundedStringList(data.safetyChecklist, 10, 200))
+        && (!('lastActionNote' in data) || isStringBounded(data.lastActionNote, 0, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('completedAt' in data) || data.completedAt is timestamp);
+    }
+
+    function isValidRecoveryEvent(data, eventId) {
+      return data.keys().hasAll(['eventId', 'actorId', 'actorName', 'actionType', 'message', 'createdAt'])
+        && data.keys().hasOnly(['eventId', 'actorId', 'actorName', 'actionType', 'message', 'createdAt'])
+        && data.eventId == eventId
+        && isValidId(data.eventId)
+        && isValidId(data.actorId)
+        && isStringBounded(data.actorName, 1, 100)
+        && data.actionType in ['status_change', 'message', 'arrangement', 'safety_note']
+        && isStringBounded(data.message, 1, 800)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data, notificationId) {
+      return data.keys().hasAll(['notificationId', 'userId', 'actorId', 'title', 'message', 'type', 'read', 'createdAt'])
+        && data.keys().hasOnly(['notificationId', 'userId', 'actorId', 'title', 'message', 'type', 'linkPath', 'read', 'createdAt'])
+        && data.notificationId == notificationId
+        && isValidId(data.notificationId)
+        && isValidId(data.userId)
+        && isValidId(data.actorId)
+        && isStringBounded(data.title, 1, 140)
+        && isStringBounded(data.message, 1, 500)
+        && data.type in ['match', 'verification', 'recovery', 'report']
+        && (!('linkPath' in data) || isStringBounded(data.linkPath, 0, 200))
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Users: Strict PII Isolation (Owner Only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'photoURL', 'city', 'notificationsEnabled', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 2. Reports: Public Non-PII Lost & Found Listings
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if existing().reportType in ['lost', 'found'];
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming(), reportId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming(), reportId)
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().reportId == existing().reportId
+        && incoming().reportType == existing().reportType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'closed'
+        && (
+          // Action: Edit report details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'itemName', 'category', 'description', 'imageURL', 'aiSummary', 'aiTags',
+            'color', 'brand', 'city', 'approximateLocation', 'custodyStatus',
+            'distinctiveFeatures', 'eventTimestamp', 'updatedAt'
+          ]) ||
+          // Action: Update report status
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(reportId)
+        && existing().userId == request.auth.uid;
+    }
+
+    // 3. Private Ownership Clues: Strictly Owner-Only
+    match /report_secrets/{reportId} {
+      allow get: if isSignedIn()
+        && isValidId(reportId)
+        && existing().userId == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReportSecret(incoming(), reportId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/reports/$(reportId))
+        && get(/databases/$(database)/documents/reports/$(reportId)).data.userId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReportSecret(incoming(), reportId)
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().reportId == existing().reportId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['privateDetails', 'serialOrMarkings']);
+      allow delete: if isVerifiedUser()
+        && isValidId(reportId)
+        && existing().userId == request.auth.uid;
+    }
+
+    // 4. Matches: Bilateral Party Access Only
+    match /matches/{matchId} {
+      allow get: if isSignedIn()
+        && isValidId(matchId)
+        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidMatch(incoming(), matchId)
+        && (incoming().lostUserId == request.auth.uid || incoming().foundUserId == request.auth.uid)
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/reports/$(incoming().lostReportId))
+        && exists(/databases/$(database)/documents/reports/$(incoming().foundReportId))
+        && get(/databases/$(database)/documents/reports/$(incoming().lostReportId)).data.userId == incoming().lostUserId
+        && get(/databases/$(database)/documents/reports/$(incoming().foundReportId)).data.userId == incoming().foundUserId;
+      allow update: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidMatch(incoming(), matchId)
+        && (existing().lostUserId == request.auth.uid || existing().foundUserId == request.auth.uid)
+        && incoming().matchId == existing().matchId
+        && incoming().lostReportId == existing().lostReportId
+        && incoming().foundReportId == existing().foundReportId
+        && incoming().lostUserId == existing().lostUserId
+        && incoming().foundUserId == existing().foundUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'rejected'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Verifications: Bilateral Party Access + Role-Separated Review
+    match /verifications/{verificationId} {
+      allow get: if isSignedIn()
+        && isValidId(verificationId)
+        && (existing().claimantId == request.auth.uid || existing().finderId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().claimantId == request.auth.uid || existing().finderId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(verificationId)
+        && isValidVerification(incoming(), verificationId)
+        && incoming().claimantId == request.auth.uid
+        && incoming().reviewStatus in ['pending', 'under_review']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/matches/$(incoming().matchId))
+        && get(/databases/$(database)/documents/matches/$(incoming().matchId)).data.lostUserId == incoming().claimantId
+        && get(/databases/$(database)/documents/matches/$(incoming().matchId)).data.foundUserId == incoming().finderId;
+      allow update: if isVerifiedUser()
+        && isValidId(verificationId)
+        && isValidVerification(incoming(), verificationId)
+        && incoming().verificationId == existing().verificationId
+        && incoming().matchId == existing().matchId
+        && incoming().claimantId == existing().claimantId
+        && incoming().finderId == existing().finderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !(existing().reviewStatus in ['verified', 'rejected'])
+        && (
+          // Action: Claimant submits additional requested evidence
+          (
+            existing().claimantId == request.auth.uid
+            && existing().reviewStatus in ['pending', 'evidence_requested']
+            && incoming().reviewStatus in ['pending', 'under_review']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'evidenceSummary', 'identifyingMarks', 'purchaseOrContextProof',
+              'agentRecommendation', 'agentConfidenceNote', 'missingInformation',
+              'reviewStatus', 'updatedAt'
+            ])
+          ) ||
+          // Action: Finder reviews and updates decision state
+          (
+            existing().finderId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'reviewStatus', 'reviewerNotes', 'agentRecommendation',
+              'agentConfidenceNote', 'missingInformation', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 6. Recoveries: Bilateral Party Access + Terminal Lock
+    match /recoveries/{recoveryId} {
+      allow get: if isSignedIn()
+        && isValidId(recoveryId)
+        && (existing().claimantId == request.auth.uid || existing().finderId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (existing().claimantId == request.auth.uid || existing().finderId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(recoveryId)
+        && isValidRecovery(incoming(), recoveryId)
+        && (incoming().claimantId == request.auth.uid || incoming().finderId == request.auth.uid)
+        && incoming().status in ['match_detected', 'verification_initiated', 'verification_completed']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/matches/$(incoming().matchId))
+        && get(/databases/$(database)/documents/matches/$(incoming().matchId)).data.lostUserId == incoming().claimantId
+        && get(/databases/$(database)/documents/matches/$(incoming().matchId)).data.foundUserId == incoming().finderId;
+      allow update: if isVerifiedUser()
+        && isValidId(recoveryId)
+        && isValidRecovery(incoming(), recoveryId)
+        && (existing().claimantId == request.auth.uid || existing().finderId == request.auth.uid)
+        && incoming().recoveryId == existing().recoveryId
+        && incoming().matchId == existing().matchId
+        && incoming().claimantId == existing().claimantId
+        && incoming().finderId == existing().finderId
+        && incoming().itemName == existing().itemName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'closed'
+        && (
+          // Action: Arrange meeting spot and time
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'suggestedMeetingSpot', 'proposedTimeWindow', 'safetyChecklist',
+            'status', 'lastActionNote', 'updatedAt'
+          ]) ||
+          // Action: Progress recovery state or complete
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'lastActionNote', 'updatedAt', 'completedAt'
+          ])
+        );
+      allow delete: if false;
+
+      // 6b. Recovery Timeline Events (Master Gate via parent recovery)
+      match /events/{eventId} {
+        allow get, list: if isSignedIn()
+          && (
+            get(/databases/$(database)/documents/recoveries/$(recoveryId)).data.claimantId == request.auth.uid ||
+            get(/databases/$(database)/documents/recoveries/$(recoveryId)).data.finderId == request.auth.uid
+          );
+        allow create: if isVerifiedUser()
+          && isValidId(recoveryId)
+          && isValidId(eventId)
+          && isValidRecoveryEvent(incoming(), eventId)
+          && incoming().actorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/recoveries/$(recoveryId))
+          && (
+            get(/databases/$(database)/documents/recoveries/$(recoveryId)).data.claimantId == request.auth.uid ||
+            get(/databases/$(database)/documents/recoveries/$(recoveryId)).data.finderId == request.auth.uid
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    // 7. Notifications: Recipient-Scoped Read/Update, Verified Actor Create
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn()
+        && isValidId(notificationId)
+        && existing().userId == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().userId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && incoming().actorId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && existing().userId == request.auth.uid
+        && incoming().notificationId == existing().notificationId
+        && incoming().userId == existing().userId
+        && incoming().actorId == existing().actorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerifiedUser()
+        && isValidId(notificationId)
+        && existing().userId == request.auth.uid;
+    }
+  }
+}

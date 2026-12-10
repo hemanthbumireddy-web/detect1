@@ -1,0 +1,6 @@
+{
+  "name": "TRACE",
+  "description": "The Intelligent Lost & Found Network — AI-powered multimodal item recognition, semantic matching, ownership verification, and guided recovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
